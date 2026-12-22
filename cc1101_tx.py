@@ -22,8 +22,7 @@ import time
 import spidev
 import RPi.GPIO as GPIO
 
-RAD_EN = 27
-PWRGD = 22
+from device_config import RAD_EN, PWRGD
 
 # --- CC1101 strobe/register addresses ---
 SRES = 0x30

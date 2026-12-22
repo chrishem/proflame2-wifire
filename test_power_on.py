@@ -28,9 +28,7 @@ from rpi_ws281x import PixelStrip, Color
 
 from proflame2_protocol import FireplaceState, ChecksumConstants, build_burst_bits, bits_to_bytes
 from cc1101_tx import CC1101TX
-
-RAD_EN = 27
-PWRGD = 22
+from device_config import RAD_EN, PWRGD, SERIAL_NUMBER
 
 LED_PIN = 18
 LED_COUNT = 1
@@ -46,7 +44,6 @@ COLOR_YELLOW = Color(255, 180, 0)
 COLOR_BLUE = Color(0, 0, 255)
 COLOR_GREEN = Color(0, 255, 0)
 
-SERIAL_NUMBER = 0xA3D502
 CHECKSUM = ChecksumConstants(c1=0x7, d1=0x5, c2=0x4, d2=0xD)
 
 LDO_SETTLE_S = 0.25  # MCP1727 startup is well under this; generous margin

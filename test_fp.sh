@@ -40,7 +40,7 @@ send() {
     echo "--- $desc ---"
     echo "  -> $payload"
     mosquitto_pub -h "$MQTT_HOST" -p "$MQTT_PORT" "${AUTH_ARGS[@]}" -t "$SET_TOPIC" -q 1 -m "$payload"
-    sleep 3
+    sleep 10
 }
 
 echo "=== fpctrl smoke test against $MQTT_HOST:$MQTT_PORT ==="
