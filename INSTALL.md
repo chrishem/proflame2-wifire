@@ -54,6 +54,11 @@ Per-board and per-fireplace values. Create `~/projects/wifire/device_config.py`:
 ```python
 RAD_EN = 27
 PWRGD = 22
+GDO0 = 5
+GDO2 = 6
+BUZZER = 21
+XOSC_HZ = 26_000_000
+TARGET_FREQ_HZ = 314_973_000
 SERIAL_NUMBER = 0xA3D502
 CHECKSUM_C1 = 0x7
 CHECKSUM_D1 = 0x5
@@ -61,13 +66,23 @@ CHECKSUM_C2 = 0x4
 CHECKSUM_D2 = 0xD
 ```
 
+`ccrx.py` imports `GDO0`, `XOSC_HZ` and `TARGET_FREQ_HZ` from this file, so it fails to import without them. Check with:
+
+```
+.venv/bin/python -c "import ccrx; print('ok')"
+```
+
 GPIO numbers are BCM numbers. On the current HAT:
 
 | Signal | Physical pin | BCM GPIO |
 |---|---|---|
+| NeoPixel data | 12 | 18 |
 | RAD_EN (MCP1727 SHDN) | 13 | 27 |
 | PWRGD (MCP1727 power-good) | 15 | 22 |
-| NeoPixel data | 12 | 18 |
+| Spare breakout ("Header 23") | 16 | 23 |
+| CC1101 GDO0 (async serial data) | 29 | 5 |
+| CC1101 GDO2 | 31 | 6 |
+| Piezo buzzer | 40 (GND on 39) | 21 |
 
 RAD_EN is GPIO27 on this board, not GPIO16. Getting this wrong produces `PWRGD is LOW - LDO did not come up`.
 
