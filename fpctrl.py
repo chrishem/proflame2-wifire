@@ -62,6 +62,7 @@ Pin map (per WiFirePi interposer board):
   PWRGD  (LDO power-good)          GPIO22
   CC1101 CHIPSEL                   GPIO8   (hardware SPI0 CE0)
   NeoPixel data                    GPIO18  (owned by npdaemon, not this process)
+  Piezo buzzer                     GPIO21  (pin 40, GND on pin 39; driven via pigpiod)
 """
 
 import json
@@ -74,8 +75,9 @@ import threading
 import time
 
 import RPi.GPIO as GPIO
+import pigpio
 
-from device_config import RAD_EN, PWRGD, SERIAL_NUMBER, CHECKSUM_C1, CHECKSUM_D1, CHECKSUM_C2, CHECKSUM_D2
+from device_config import RAD_EN, PWRGD, BUZZER, SERIAL_NUMBER, CHECKSUM_C1, CHECKSUM_D1, CHECKSUM_C2, CHECKSUM_D2
 
 from proflame2_protocol import FireplaceState, ChecksumConstants, build_burst_bits, bits_to_bytes
 from cc1101_tx import CC1101TX
@@ -179,21 +181,108 @@ def np_processing():
 
 
 def np_success():
+    chirp("success")
     np_send({"effect": "pulse", "color": [0, 255, 0], "brightness": 120,
               "speed": 2.0, "duration": 1.5, "override": True})
     np_send({"effect": "solid", "color": IDLE_COLOR, "brightness": IDLE_BRIGHTNESS})  # queues behind pulse
 
 
 def np_failsafe():
+    chirp("failsafe")
     np_send({"effect": "pulse", "color": [255, 140, 0], "brightness": 150,
               "speed": 2.0, "duration": 2.5, "override": True})
     np_send({"effect": "solid", "color": IDLE_COLOR, "brightness": IDLE_BRIGHTNESS})
 
 
 def np_error():
+    chirp("error")
     np_send({"effect": "blink", "color": [255, 0, 0], "brightness": 150,
               "interval": 0.2, "cycles": 6, "override": True})
     np_send({"effect": "solid", "color": IDLE_COLOR, "brightness": IDLE_BRIGHTNESS})
+
+
+# --- piezo buzzer (fire-and-forget, never raises) ---
+#
+# Patterns are (frequency_hz, duration_ms) steps; frequency 0 is silence.
+# Played as pigpio waves so the exact frequencies are produced (pigpio's
+# software PWM only offers a fixed set, e.g. 2000/4000 Hz) and playback
+# runs in the background without delaying the radio transmit.
+
+CHIRPS = {
+    "success":  [(2250, 100)],
+    "failsafe": [(3000, 80), (0, 80), (3000, 80)],
+    "error":    [(2000, 150), (0, 100), (2000, 150), (0, 100), (2000, 150)],
+}
+
+_pi = None
+_chirp_waves = {}
+_chirp_lock = threading.Lock()
+
+
+def _chirp_pulses(pattern):
+    bit = 1 << BUZZER
+    pulses = []
+    for freq, ms in pattern:
+        if freq <= 0:
+            pulses.append(pigpio.pulse(0, bit, ms * 1000))
+            continue
+        period_us = 1_000_000 / freq
+        on_us = int(period_us / 2)
+        off_us = int(round(period_us)) - on_us
+        for _ in range(int(freq * ms / 1000)):
+            pulses.append(pigpio.pulse(bit, 0, on_us))
+            pulses.append(pigpio.pulse(0, bit, off_us))
+    return pulses
+
+
+def _buzzer_pi():
+    """Connect to pigpiod on first use, and again if pigpiod restarted
+    (its waves are lost with it, so they get rebuilt)."""
+    global _pi
+    if _pi is not None and _pi.connected:
+        return _pi
+    _chirp_waves.clear()
+    pi = pigpio.pi()
+    if not pi.connected:
+        return None
+    pi.set_mode(BUZZER, pigpio.OUTPUT)
+    pi.write(BUZZER, 0)
+    # fpctrl is the only pigpio client that uses waves; clearing drops any
+    # left over from a previous fpctrl run so they don't pile up in pigpiod.
+    pi.wave_clear()
+    for name, pattern in CHIRPS.items():
+        pi.wave_add_generic(_chirp_pulses(pattern))
+        _chirp_waves[name] = pi.wave_create()
+    _pi = pi
+    return _pi
+
+
+def chirp(name):
+    try:
+        with _chirp_lock:
+            pi = _buzzer_pi()
+            if pi is None:
+                log.warning("pigpiod unreachable - buzzer chirp skipped")
+                return
+            if pi.wave_tx_busy():
+                pi.wave_tx_stop()
+                pi.write(BUZZER, 0)
+            pi.wave_send_once(_chirp_waves[name])
+    except Exception as e:
+        log.warning(f"Buzzer chirp '{name}' failed ({e})")
+
+
+def buzzer_close():
+    global _pi
+    try:
+        with _chirp_lock:
+            if _pi is not None and _pi.connected:
+                _pi.wave_tx_stop()
+                _pi.write(BUZZER, 0)
+                _pi.stop()
+    except Exception:
+        pass
+    _pi = None
 
 
 # --- MQTT state publish (retained, only on actual change) ---
@@ -465,6 +554,7 @@ def main():
         log.info(f"Received signal {signum}, shutting down...")
         _shutdown_event.set()
         cancel_failsafe()
+        buzzer_close()
         client.disconnect()
         GPIO.cleanup()
         sys.exit(0)
@@ -475,7 +565,7 @@ def main():
 #    client.connect(host, port, keepalive=30)
 #    client.loop_forever(retry_first_connection=True)
     client.reconnect_delay_set(min_delay=1, max_delay=30)
-    client.on_connefct_faili = on_connect_fail
+    client.on_connect_fail = on_connect_fail
     client.connect_async(host, port, keepalive=30)
     client.loop_forever(retry_first_connection=True)
 
